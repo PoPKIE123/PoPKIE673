@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Duck Dash: Hat Shop Edition</title>
+    <style>
+        * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+        body { margin: 0; padding: 0; overflow: hidden; background: #050010; display: flex; justify-content: center; align-items: center; height: 100vh; font-family: sans-serif; touch-action: none; }
+        #game-container { position: relative; width: 100%; max-width: 800px; aspect-ratio: 16/9; background: #000; overflow: hidden; border: 3px solid #5d3fd3; border-radius: 15px; }
+        canvas { width: 100%; height: 100%; display: block; }
+        #ui { position: absolute; top: 10px; left: 15px; color: #fff; z-index: 10; font-weight: bold; pointer-events: none; text-shadow: 2px 2px #000; }
+        #overlay { position: absolute; inset: 0; background: rgba(0,0,0,0.85); color: white; display: flex; flex-direction: column; justify-content: center; align-items: center; z-index: 100; text-align: center; }
+        .btn { padding: 12px 30px; background: #ffff00; color: #000; border: none; border-radius: 50px; font-size: 20px; font-weight: bold; cursor: pointer; margin: 5px; }
+        #shop-container { display: none; position: absolute; inset: 0; background: rgba(20, 0, 40, 0.95); z-index: 200; flex-direction: column; align-items: center; justify-content: center; color: white; }
+        .shop-item { background: #3d0066; padding: 15px; margin: 10px; border-radius: 10px; width: 250px; display: flex; justify-content: space-between; align-items: center; border: 2px solid #a335ee; }
+        .buy-btn { background: #00ffcc; border: none; padding: 8px 15px; border-radius: 5px; cursor: pointer; font-weight: bold; }
+    </style>
+</head>
+<body>
+
+<div id="game-container">
+    <div id="ui">
+        <div style="color:#ffff00">SCORE: <span id="score">0</span></div>
+        <div style="color:#00ffcc">COINS: <span id="coins-ui">0</span></div>
+        <div id="shield-ui" style="color:#00ffff; display:none;">🛡️ SHIELD ACTIVE</div>
+    </div>
+
+    <!-- หน้าแรก/ตาย -->
+    <div id="overlay">
+        <h1 style="color:#ffff00; margin:0;" id="status-text">DUCK DASH</h1>
+        <p id="sub-text">เริ่มช้าๆ ไอเท็มเพียบ!</p>
+        <button class="btn" onclick="startGame()">START GAME</button>
+        <button class="btn" style="background:#a335ee; color:white;" onclick="toggleShop(true)">HAT SHOP 🎩</button>
+    </div>
+
+    <!-- ร้านค้า -->
+    <div id="shop-container">
+        <h2>HAT SHOP (Coins: <span id="shop-coins">0</span>)</h2>
+        <div class="shop-item">
+            <span>🎓 หมวกรับปริญญา</span>
+            <button class="buy-btn" onclick="buyHat('grad', 50)">50 🟡</button>
+        </div>
+        <div class="shop-item">
+            <span>👑 มงกุฎทอง</span>
+            <button class="buy-btn" onclick="buyHat('crown', 150)">150 🟡</button>
+        </div>
+        <div class="shop-item">
+            <span>🎩 หมวกมายากล</span>
+            <button class="buy-btn" onclick="buyHat('tophat', 300)">300 🟡</button>
+        </div>
+        <button class="btn" onclick="toggleShop(false)">BACK</button>
+    </div>
+
+    <canvas id="gameCanvas" width="800" height="450"></canvas>
+</div>
+
+<script>
+    const canvas = document.getElementById("gameCanvas");
+    const ctx = canvas.getContext("2d");
+    const overlay = document.getElementById("overlay");
+    const shopContainer = document.getElementById("shop-container");
+    const shieldUI = document.getElementById("shield-ui");
+
+    // โหลดเหรียญจากความจำ
+    let totalCoins = parseInt(localStorage.getItem('duckCoins')) || 0;
+    let ownedHats = JSON.parse(localStorage.getItem('duckHats')) || [];
+    let currentHat = localStorage.getItem('duckCurrentHat') || 'none';
+    document.getElementById('coins-ui').innerText = totalCoins;
+
+    const tCanvas = document.createElement('canvas');
+    const tCtx = tCanvas.getContext('2d');
+    tCanvas.width = 64; tCanvas.height = 64;
+    tCtx.fillStyle = '#ded4a5'; tCtx.fillRect(0,0,64,64);
+    for(let i=0; i<8; i++) { tCtx.fillStyle = '#c5ba8a'; tCtx.fillRect(Math.random()*64, Math.random()*64, 10, 10); }
+    const endStonePattern = ctx.createPattern(tCanvas, 'repeat');
+
+    let gameActive = false, score = 0, coinsInRun = 0, currentSpeed = 3.5, frameCount = 0;
+    let player = { x: 100, y: 200, w: 45, h: 45, dy: 0, jump: -14, grav: 0.7, grounded: false, touchingOrb: false, hasShield: false };
+    let platforms = [], enemies = [], orbs = [], obstacles = [], items = [], stars = [], particles = [];
+
+    for(let i=0; i<40; i++) stars.push({x: Math.random()*800, y: Math.random()*450, s: Math.random()*2});
+
+    function toggleShop(show) {
+        shopContainer.style.display = show ? 'flex' : 'none';
+        document.getElementById('shop-coins').innerText = totalCoins;
+    }
+
+    function buyHat(hat, price) {
+        if (ownedHats.includes(hat)) { currentHat = hat; }
+        else if (totalCoins >= price) {
+            totalCoins -= price; ownedHats.push(hat); currentHat = hat;
+            localStorage.setItem('duckCoins', totalCoins);
+            localStorage.setItem('duckHats', JSON.stringify(ownedHats));
+        }
+        localStorage.setItem('duckCurrentHat', currentHat);
+        document.getElementById('coins-ui').innerText = totalCoins;
+        toggleShop(true);
+    }
+
+    function startGame() {
+        gameActive = true; overlay.style.display = "none";
+        score = 0; coinsInRun = 0; currentSpeed = 3.5; frameCount = 0;
+        player.y = 200; player.dy = 0; player.hasShield = false;
+        platforms = [{ x: 0, y: 360, w: 1200, h: 90 }];
+        enemies = []; orbs = []; obstacles = []; items = []; particles = [];
+        shieldUI.style.display = "none";
+        requestAnimationFrame(gameLoop);
+    }
+
+    const jump = () => { if(gameActive && (player.grounded || player.touchingOrb)) { player.dy = player.jump; player.grounded = false; player.touchingOrb = false; } };
+    window.addEventListener("pointerdown", jump);
+    window.addEventListener("keydown", (e) => { if(e.code === "Space") jump(); });
+
+    function update() {
+        let fSpeed = currentSpeed + (score * 0.03); 
+        player.dy += player.grav; player.y += player.dy;
+        player.grounded = false; player.touchingOrb = false;
+        frameCount++;
+
+        stars.forEach(s => { s.x -= (fSpeed * 0.1); if(s.x < 0) s.x = 800; });
+        for(let i=particles.length-1; i>=0; i--) { particles[i].x += particles[i].vx; particles[i].y += particles[i].vy; particles[i].life -= 0.03; if(particles[i].life <= 0) particles.splice(i, 1); }
+
+        platforms.forEach(p => {
+            p.x -= fSpeed;
+            if (player.x < p.x + p.w - 10 && player.x + player.w > p.x + 10 && player.y + player.h > p.y && player.y + player.h < p.y + p.h + 20 && player.dy >= 0) { player.y = p.y - player.h; player.dy = 0; player.grounded = true; }
+        });
+
+        if (platforms[platforms.length-1].x < 600) {
+            let gap = 160 + Math.random() * 80;
+            let nextY = 280 + Math.random() * 80, nextW = 500 + Math.random() * 400;
+            platforms.push({ x: platforms[platforms.length-1].x + platforms[platforms.length-1].w + gap, y: nextY, w: nextW, h: 100 });
+            orbs.push({ x: platforms[platforms.length-1].x - gap/2, y: 220, r: 18 });
+            
+            // ปล่อยไอเทมบ่อยขึ้น 3 เท่า
+            for(let j=0; j<3; j++) {
+                let itX = platforms[platforms.length-1].x + (j*150) + 50;
+                let rand = Math.random();
+                if(rand > 0.85) items.push({ x: itX, y: nextY - 30, type: 'coin' });
+                else if(rand > 0.80) items.push({ x: itX, y: nextY - 30, type: 'shield' });
+                else if(rand > 0.75) items.push({ x: itX, y: nextY - 30, type: 'tnt' });
+            }
+            if (Math.random() > 0.7) obstacles.push({ x: platforms[platforms.length-1].x + 150, y: nextY - 30, w: 30, h: 30 });
+            if (Math.random() > 0.6) enemies.push({ x: 900, y: 50 + Math.random()*250, w: 100, h: 30, f: Math.random()*10 });
+        }
+
+        orbs.forEach(o => { o.x -= fSpeed; if(Math.hypot((player.x+22)-o.x, (player.y+22)-o.y) < 50) player.touchingOrb = true; });
+        
+        items.forEach((m, i) => {
+            m.x -= fSpeed;
+            if(Math.hypot((player.x+22)-m.x, (player.y+22)-m.y) < 45) {
+                if(m.type === 'coin') { totalCoins++; localStorage.setItem('duckCoins', totalCoins); document.getElementById('coins-ui').innerText = totalCoins; }
+                if(m.type === 'shield') { player.hasShield = true; shieldUI.style.display = "block"; }
+                if(m.type === 'tnt') { enemies = []; obstacles = []; }
+                items.splice(i, 1);
+            }
+        });
+
+        enemies.forEach((e, i) => { 
+            e.x -= (fSpeed + 3); e.f += 0.2; e.y += Math.sin(e.f)*3;
+            if(player.x < e.x+e.w-10 && player.x+player.w > e.x+10 && player.y < e.y+e.h && player.y+player.h > e.y) {
+                if(player.hasShield) { player.hasShield = false; shieldUI.style.display="none"; enemies.splice(i,1); } else gameOver();
+            }
+        });
+        obstacles.forEach((o, i) => { 
+            o.x -= fSpeed;
+            if(player.x < o.x+o.w && player.x+player.w > o.x && player.y+player.h > o.y+5) {
+                if(player.hasShield) { player.hasShield = false; shieldUI.style.display="none"; obstacles.splice(i,1); } else gameOver();
+            }
+        });
+
+        if (player.y > canvas.height) gameOver();
+        score = Math.floor(frameCount / 10);
+        document.getElementById("score").innerText = score;
+    }
+
+    function draw() {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        ctx.fillStyle = "#fff"; stars.forEach(s => ctx.fillRect(s.x, s.y, s.s, s.s));
+        platforms.forEach(p => {
+            ctx.save(); ctx.translate(p.x, p.y); ctx.fillStyle = endStonePattern; ctx.fillRect(0, 0, p.w, p.h);
+            ctx.strokeStyle = "#5d3fd3"; ctx.lineWidth = 3; ctx.strokeRect(0, 0, p.w, p.h); ctx.restore();
+        });
+        orbs.forEach(o => { ctx.beginPath(); ctx.arc(o.x, o.y, o.r, 0, Math.PI*2); ctx.fillStyle = player.touchingOrb ? "#fff" : "#00ccff"; ctx.fill(); ctx.strokeStyle="#ffd700"; ctx.stroke(); });
+        ctx.fillStyle = "#707070"; obstacles.forEach(o => { ctx.beginPath(); ctx.moveTo(o.x, o.y+o.h); ctx.lineTo(o.x+o.w/2, o.y); ctx.lineTo(o.x+o.w, o.y+o.h); ctx.fill(); });
+        
+        items.forEach(it => {
+            ctx.beginPath(); ctx.arc(it.x, it.y, 15, 0, Math.PI*2);
+            ctx.fillStyle = it.type==='coin'?'#ffd700':it.type==='shield'?'#00ffff':'#ff0000'; ctx.fill();
+            ctx.fillStyle = "#000"; ctx.font="12px Arial"; ctx.fillText(it.type==='coin'?'🟡':it.type==='shield'?'🛡️':'🧨', it.x-8, it.y+5);
+        });
+
+        // วาดน้องเป็ด
+        ctx.save(); ctx.translate(player.x, player.y);
+        if(player.hasShield) { ctx.beginPath(); ctx.arc(22, 22, 35, 0, Math.PI*2); ctx.strokeStyle="cyan"; ctx.lineWidth=3; ctx.stroke(); }
+        ctx.fillStyle = "#ffff00"; ctx.beginPath(); ctx.ellipse(22, 25, 22, 18, 0, 0, Math.PI*2); ctx.fill();
+        ctx.beginPath(); ctx.arc(32, 10, 12, 0, Math.PI*2); ctx.fill();
+        ctx.fillStyle = "#000"; ctx.beginPath(); ctx.arc(38, 8, 2.5, 0, Math.PI*2); ctx.fill();
+        ctx.fillStyle = "#ff6600"; ctx.beginPath(); ctx.moveTo(42, 10); ctx.lineTo(52, 8); ctx.lineTo(52, 14); ctx.fill();
+        
+        // วาดหมวกตามที่เลือก
+        ctx.fillStyle = "#000";
+        if(currentHat === 'grad') { ctx.fillRect(15, -10, 30, 5); ctx.fillRect(25, -15, 10, 10); }
+        if(currentHat === 'crown') { ctx.fillStyle="#ffd700"; ctx.beginPath(); ctx.moveTo(15,0); ctx.lineTo(20,-15); ctx.lineTo(25,-5); ctx.lineTo(30,-15); ctx.lineTo(35,0); ctx.fill(); }
+        if(currentHat === 'tophat') { ctx.fillRect(15, -5, 30, 5); ctx.fillRect(20, -20, 20, 15); }
+        ctx.restore();
+
+        enemies.forEach(e => {
+            ctx.save(); ctx.translate(e.x, e.y); ctx.fillStyle = "#1a1a1a"; ctx.fillRect(0, 10, e.w, 10);
+            ctx.fillRect(-15, 5, 20, 20); ctx.fillStyle = "#ff00ff"; ctx.fillRect(-10, 10, 6, 6);
+            ctx.fillStyle = "#333"; let wY = Math.sin(e.f)*15; ctx.beginPath(); ctx.moveTo(20, 10); ctx.lineTo(50, 10-wY); ctx.lineTo(50, 25-wY); ctx.fill(); ctx.restore();
+        });
+    }
+
+    function gameOver() { gameActive = false; overlay.style.display = "flex"; document.getElementById('status-text').innerText = "GAME OVER"; }
+    function gameLoop() { if(gameActive) { update(); draw(); requestAnimationFrame(gameLoop); } }
+</script>
+</body>
+</html>
